@@ -395,6 +395,8 @@ svg text{fill:var(--muted);font-family:var(--body);font-size:11px}
 .cqcta em{font-style:normal;font-size:13px;font-weight:600;text-align:right;font-family:var(--mono,inherit)}
 .person .plazo{grid-column:1/-1;font-size:12.5px;font-weight:600;color:var(--muted)}
 .person:not(.fondo)>button.metabtn{color:var(--loan)}
+.person .plazo.gan{color:var(--in)}
+.ganform small{grid-column:1/-1}
 .person .plazo.pronto{color:var(--warn)}.person .plazo.hoy,.person .plazo.venc{color:var(--out)}
 .toast.alerta{background:var(--out);color:#fff;max-width:calc(100vw - 32px)}
 
@@ -652,8 +654,8 @@ let libroCargado=false, movsCargados=false, libroTieneCats=true, migrado=false;
 /* ---------- Almacenamiento: db privado por persona, o localStorage si no está disponible ---------- */
 const store={ready:false, async save(m,id){}, async remove(id){}, async setLibro(l){}};
 const catsDe=t=>(categorias[t]||[]).map(x=>x.n);
-let metas={}, metaEdit=null, plazos={}, plazoEdit=null;
-const libroData=(over={})=>({presupuestos:budgets,categorias,colores,fijos,rapidos,opciones,metas,plazos,gmf,...(cuentasL?{cuentas:cuentasL}:{}),...over});
+let metas={}, metaEdit=null, plazos={}, plazoEdit=null, ganancias={}, ganEdit=null;
+const libroData=(over={})=>({presupuestos:budgets,categorias,colores,fijos,rapidos,opciones,metas,plazos,ganancias,gmf,...(cuentasL?{cuentas:cuentasL}:{}),...over});
 let opciones={}, fijos=[], rapidos=[], editFijos=false, rapEdit=false, pagoFijo=null, lastDisp=0;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 let colores={fondo:{},persona:{}}, vistas={savings:"lista",debt:"lista"}, openPal=null;
@@ -713,6 +715,7 @@ function setLibroState(d){
   gmf=d?.gmf&&typeof d.gmf==="object"?d.gmf:{};
   metas=d?.metas&&typeof d.metas==="object"?d.metas:{};
   plazos=d?.plazos&&typeof d.plazos==="object"?d.plazos:{};
+  ganancias=d?.ganancias&&typeof d.ganancias==="object"?d.ganancias:{};
   fijos=Array.isArray(d?.fijos)?d.fijos:[];rapidos=Array.isArray(d?.rapidos)?d.rapidos:[];
   budgets=d?.presupuestos||{};colores={fondo:d?.colores?.fondo||{},persona:d?.colores?.persona||{}};
   if(d?.categorias){categorias={gasto:d.categorias.gasto||[],ingreso:d.categorias.ingreso||[]};libroTieneCats=true;return}
@@ -928,7 +931,9 @@ function cobrosPendientes(){return deudas().filter(x=>x.saldo>0&&plazos[x.n]?.fe
 function deudas(){
   const d={};movs.filter(m=>m.tipo==="prestamo"&&m.persona).forEach(m=>{const x=d[m.persona]??={n:m.persona,prestado:0,abonado:0,ult:"",movs:[]};
     if(m.dir==="entra")x.abonado+=m.monto;else x.prestado+=m.monto;if(m.fecha>x.ult)x.ult=m.fecha;x.movs.push(m)});
-  return Object.values(d).map(x=>({...x,saldo:x.prestado-x.abonado})).sort((a,b)=>(b.saldo>0)-(a.saldo>0)||b.saldo-a.saldo||b.ult.localeCompare(a.ult));
+  /* Ganancia: un % de lo prestado o un valor fijo. Se suma a lo que te deben; lo que pagan por encima del capital es la ganancia cobrada */
+  return Object.values(d).map(x=>{const g=ganancias[x.n];const gan=!g?0:g.tipo==="pct"?Math.round(x.prestado*g.valor/100):g.valor;
+    return {...x,gan,total:x.prestado+gan,ganCobrada:Math.max(0,Math.min(gan,x.abonado-x.prestado)),saldo:x.prestado+gan-x.abonado}}).sort((a,b)=>(b.saldo>0)-(a.saldo>0)||b.saldo-a.saldo||b.ult.localeCompare(a.ult));
 }
 function renderPeopleChips(){
   const P=$("peopleChips");P.innerHTML="";const D=deudas();
@@ -1731,16 +1736,32 @@ function renderDeudas(){
   if(!D.length){B.innerHTML=`<div class="empty"><b>Sin préstamos registrados</b><span>En el formulario elige <b>Préstamo</b>, escribe a quién y cuánto. Cuando te pague, registras un abono y aquí ves cuánto le falta.</span></div>`;return}
   D.forEach(x=>{
     const w=document.createElement("div");w.className="person"+(x.saldo<=0?" saldado":"");
-    const pct=x.prestado?Math.min(100,x.abonado/x.prestado*100):100;
+    const pct=x.total?Math.min(100,x.abonado/x.total*100):100;
     w.innerHTML=`<button type="button" aria-expanded="${openPerson===x.n}"><span class="pn"></span><span class="ps"></span><div class="bar"><i style="width:${pct}%"></i></div><span class="pd"></span></button>`;
     w.querySelector(".pn").innerHTML="<i></i>";w.querySelector(".pn i").style.background=`var(--k-${colorDe("persona",x.n,pn)})`;w.querySelector(".pn").append(x.n);
     w.querySelector(".ps").textContent=x.saldo>0?fmt.format(x.saldo):x.saldo<0?`Te pagó ${fmt.format(-x.saldo)} de más`:"Saldado";
-    w.querySelector(".pd").textContent=`Prestado ${fmt.format(x.prestado)} · pagado ${fmt.format(x.abonado)} · último mov. ${new Date(x.ult+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short",year:"numeric"})}`;
+    const gi=ganancias[x.n];
+    w.querySelector(".pd").textContent=`Prestado ${fmt.format(x.prestado)}${x.gan?` + ganancia ${fmt.format(x.gan)}${gi?.tipo==="pct"?` (${gi.valor}%)`:""}`:""} · pagado ${fmt.format(x.abonado)} · último mov. ${new Date(x.ult+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short",year:"numeric"})}`;
     const pz=x.saldo>0?plazos[x.n]?.fecha:null;
     if(pz){const t=plazoTxt(pz),e=document.createElement("span");e.className="plazo "+t.k;e.textContent="📅 "+t.t;w.querySelector("button").append(e)}
     w.querySelector("button").onclick=()=>{openPerson=openPerson===x.n?null:x.n;renderDeudas()};
+    if(x.gan){const e=document.createElement("span");e.className="plazo gan";e.textContent=x.ganCobrada>=x.gan?`💰 Ganancia cobrada completa: ${fmt.format(x.gan)}`:x.ganCobrada?`💰 Ganancia cobrada ${fmt.format(x.ganCobrada)} de ${fmt.format(x.gan)}`:`💰 Ganancia por cobrar: ${fmt.format(x.gan)}`;w.querySelector("button").append(e)}
+    if(x.saldo>0||x.gan){const gb=document.createElement("button");gb.type="button";gb.className="metabtn";gb.textContent=x.gan?"Cambiar ganancia":"💰 Ponerle ganancia";
+      gb.onclick=()=>{openPerson=x.n;ganEdit=ganEdit===x.n?null:x.n;plazoEdit=null;renderDeudas()};w.append(gb)}
+    if(ganEdit===x.n){const f=document.createElement("div");f.className="metaform ganform";
+      f.innerHTML=`<label class="field"><span class="label">Tipo</span><select><option value="pct">Porcentaje (%)</option><option value="fijo">Valor exacto ($)</option></select></label><label class="field"><span class="label">Cuánto</span><input inputmode="decimal"></label><button type="button" class="chip ok">Guardar</button>${gi?'<button type="button" class="chip">Quitar ganancia</button>':""}<small class="mini"></small>`;
+      const sel=f.querySelector("select"),i=f.querySelector("input"),hint=f.querySelector("small");
+      sel.value=gi?.tipo||"pct";i.value=gi?(gi.tipo==="pct"?String(gi.valor).replace(".",","):gi.valor.toLocaleString("es-CO")):"";
+      const leer=()=>sel.value==="pct"?parseFloat(i.value.replace(",",".")):parseMonto(i.value);
+      const pv=()=>{i.placeholder=sel.value==="pct"?"Ej: 10":"Ej: 100.000";const v=leer();
+        hint.textContent=v>0?`Te pagaría ${fmt.format(x.prestado+(sel.value==="pct"?Math.round(x.prestado*v/100):v))} en total (${fmt.format(x.prestado)} + ${fmt.format(sel.value==="pct"?Math.round(x.prestado*v/100):v)})`:""};
+      sel.onchange=()=>{i.value="";pv()};i.oninput=pv;pv();
+      f.querySelector(".chip.ok").onclick=()=>{const v=leer();if(!(v>0)){toast(sel.value==="pct"?"Escribe el porcentaje":"Escribe la ganancia");return}
+        ganancias={...ganancias,[x.n]:{tipo:sel.value,valor:v}};ganEdit=null;render();guardarCats({},`Ganancia de ${x.n}: ${sel.value==="pct"?v+"%":fmt.format(v)}`)};
+      const q=f.querySelectorAll(".chip")[1];if(q)q.onclick=()=>{const g2={...ganancias};delete g2[x.n];ganancias=g2;ganEdit=null;render();guardarCats({},"Ganancia quitada")};
+      w.append(f)}
     if(x.saldo>0){const pb=document.createElement("button");pb.type="button";pb.className="metabtn";pb.textContent=pz?"Cambiar fecha de pago":"📅 Ponerle fecha de pago";
-      pb.onclick=()=>{openPerson=x.n;plazoEdit=plazoEdit===x.n?null:x.n;renderDeudas()};w.append(pb)}
+      pb.onclick=()=>{openPerson=x.n;plazoEdit=plazoEdit===x.n?null:x.n;ganEdit=null;renderDeudas()};w.append(pb)}
     if(plazoEdit===x.n&&x.saldo>0){const f=document.createElement("div");f.className="metaform";
       f.innerHTML=`<label class="field"><span class="label">¿Cuándo te paga?</span><input type="date"></label><button type="button" class="chip ok">Guardar</button>${pz?'<button type="button" class="chip">Quitar fecha</button>':""}`;
       const i=f.querySelector("input");i.value=pz||"";
