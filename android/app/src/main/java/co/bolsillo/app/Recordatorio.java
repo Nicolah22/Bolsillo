@@ -68,24 +68,51 @@ public class Recordatorio extends BroadcastReceiver {
         }
         try {
             int n = pendientes(c);
-            if (activo(c) && n > 0) avisar(c, n);
+            String cobros = cobrosHoy(c);
+            if (activo(c) && (n > 0 || cobros != null)) avisar(c, n, cobros);
         } catch (Exception ignored) {
         }
         programar(c);
     }
 
-    private static void avisar(Context c, int n) {
+    /** "Hoy Paula debe pagarte $11.500" y quienes debían pagar ayer y no lo han hecho */
+    static String cobrosHoy(Context c) {
+        try {
+            JSONArray a = new JSONArray(prefs(c).getString("cobros_js", "[]"));
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+            Calendar cal = Calendar.getInstance();
+            String hoy = f.format(cal.getTime());
+            cal.add(Calendar.DAY_OF_YEAR, -1);
+            String ayer = f.format(cal.getTime());
+            java.text.NumberFormat nf = java.text.NumberFormat.getIntegerInstance(new java.util.Locale("es", "CO"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                String fe = o.optString("f"), nom = o.optString("n");
+                String monto = "$" + nf.format(o.optLong("s"));
+                if (fe.equals(hoy)) sb.append(sb.length() > 0 ? "\n" : "").append("Hoy ").append(nom).append(" debe pagarte ").append(monto);
+                else if (fe.equals(ayer)) sb.append(sb.length() > 0 ? "\n" : "").append(nom).append(" debía pagarte ayer ").append(monto);
+            }
+            return sb.length() > 0 ? sb.toString() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void avisar(Context c, int n, String cobros) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CANAL) == null)
             nm.createNotificationChannel(new NotificationChannel(CANAL, "Recordatorios", NotificationManager.IMPORTANCE_DEFAULT));
         Intent abrir = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 2, abrir, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String txt = n == 1 ? "Tienes 1 movimiento por revisar" : "Tienes " + n + " movimientos por revisar";
+        String mov = n <= 0 ? null : n == 1 ? "Tienes 1 movimiento por revisar." : "Tienes " + n + " movimientos por revisar.";
+        String txt = cobros == null ? mov + " Tócalo para agregarlos." : (mov == null ? cobros : cobros + "\n" + mov);
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CANAL)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Bolsillo")
-            .setContentText(txt + ". Tócalo para agregarlos.")
+            .setContentTitle(cobros != null ? "Bolsillo · cobros" : "Bolsillo")
+            .setContentText(txt)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(txt))
             .setContentIntent(pi)
             .setAutoCancel(true);
         if (NotificationManagerCompat.from(c).areNotificationsEnabled()) nm.notify(7, b.build());

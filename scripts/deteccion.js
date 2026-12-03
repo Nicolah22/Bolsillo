@@ -153,7 +153,7 @@ if(typeof window!=="undefined"&&typeof document!=="undefined"&&typeof $==="funct
     <div class="det-st"><span>Estado: <b id="detEstado">…</b></span><button type="button" class="btn ghost" id="detActivar">Activar</button></div>
     <label class="field"><span class="label">Tu nombre como aparece en los bancos</span><input id="detNombre" maxlength="60" placeholder="Ej: Nicolás Martínez"></label>
     <p class="mini" style="margin:0">Sirve para reconocer cuando te pasas plata a ti mismo entre tus cuentas.</p>
-    <label class="det-rec"><input type="checkbox" id="recOn"><span>Recordarme en la noche si tengo movimientos por revisar</span><select id="recHora" aria-label="Hora"></select></label>
+    <label class="det-rec"><input type="checkbox" id="recOn"><span>Recordarme en la noche los movimientos por revisar y a quién le toca pagarme</span><select id="recHora" aria-label="Hora"></select></label>
     <div class="det-diag"><span id="detDiag" class="mini"></span><button type="button" class="linkbtn" id="detVer">Ver lo que leyó</button></div>
     <div id="detLog" hidden></div>`;
   const datos=[...document.querySelectorAll("#ajustes .panel-head h2")].find(h=>h.textContent==="Tus datos");
@@ -162,6 +162,12 @@ if(typeof window!=="undefined"&&typeof document!=="undefined"&&typeof $==="funct
   $("detNombre").value=cfg.nombre||"";
   $("detNombre").onchange=()=>{cfg.nombre=$("detNombre").value.trim();guardarLS(LS_C,cfg);pintar()};
   $("detActivar").onclick=async()=>{try{await NB?.abrirAjustes()}catch{toast("Abre Ajustes → Notificaciones → Acceso a notificaciones y activa Bolsillo")}};
+  /* El recordatorio nativo necesita saber cuántos movimientos faltan y a quién hay que cobrarle */
+  let _nPend=0,_tEnv=null;
+  function enviarPendientes(n){if(n!=null)_nPend=n;clearTimeout(_tEnv);_tEnv=setTimeout(()=>{if(!NB)return;
+    let cobros=[];try{cobros=typeof cobrosPendientes==="function"?cobrosPendientes():[]}catch{}
+    Promise.resolve().then(()=>NB.pendientesJS({n:_nPend,cobros:JSON.stringify(cobros)})).catch(()=>{})},500)}
+  {const _render=render;render=function(){const r=_render.apply(this,arguments);try{enviarPendientes()}catch{}return r}}
   /* --- recordatorio de la noche --- */
   (function(){
     const H=$("recHora");for(let h=17;h<=23;h++){const o=document.createElement("option");o.value=h;o.textContent=(h>12?h-12:h)+":00 p. m.";H.append(o)}
@@ -227,7 +233,7 @@ if(typeof window!=="undefined"&&typeof document!=="undefined"&&typeof $==="funct
 
   function pintar(){
     const sug=emparejar(crudos,cfg);
-    if(NB)Promise.resolve().then(()=>NB.pendientesJS({n:sug.length})).catch(()=>{});
+    enviarPendientes(sug.length);
     banner.hidden=!sug.length;
     banner.innerHTML=`<span>🔔 <b>${sug.length}</b> movimiento${sug.length>1?"s":""} detectado${sug.length>1?"s":""} en tus bancos</span><button type="button" class="linkbtn">${abierta?"Ocultar":"Revisar"}</button>`;
     banner.querySelector("button").onclick=()=>{abierta=!abierta;pintar();if(abierta)panel.scrollIntoView({behavior:"smooth",block:"start"})};

@@ -393,6 +393,9 @@ svg text{fill:var(--muted);font-family:var(--body);font-size:11px}
 .cqcta>div{display:grid;gap:1px;min-width:0}.cqcta small{color:var(--muted);font-size:12px}
 .cqcta .amount{margin:0;gap:4px}.cqcta .amount span{font-size:14px}.cqcta .amount input{min-width:0;font-size:17px;padding:6px 0}
 .cqcta em{font-style:normal;font-size:13px;font-weight:600;text-align:right;font-family:var(--mono,inherit)}
+.person .plazo{grid-column:1/-1;font-size:12.5px;font-weight:600;color:var(--muted)}
+.person:not(.fondo)>button.metabtn{color:var(--loan)}
+.person .plazo.pronto{color:var(--warn)}.person .plazo.hoy,.person .plazo.venc{color:var(--out)}
 .toast.alerta{background:var(--out);color:#fff;max-width:calc(100vw - 32px)}
 
 .summary{grid-template-columns:repeat(3,minmax(0,1fr))!important}
@@ -504,6 +507,7 @@ svg text{fill:var(--muted);font-family:var(--body);font-size:11px}
           <label class="field"><span class="label">Persona</span><input id="persona" maxlength="40" list="personasList" placeholder="¿A quién?"></label>
           <datalist id="personasList"></datalist>
           <div class="people" id="peopleChips"></div>
+          <label class="field" id="plazoField"><span class="label">¿Cuándo te paga? (opcional)</span><input type="date" id="plazoF"></label>
           <div class="field" id="origenField"><span class="label" id="origenLbl">¿De dónde sacaste la plata?</span><div class="people" id="origenChips"></div></div>
         </div>
         <div class="loanbox" id="deudabox" hidden>
@@ -648,8 +652,8 @@ let libroCargado=false, movsCargados=false, libroTieneCats=true, migrado=false;
 /* ---------- Almacenamiento: db privado por persona, o localStorage si no está disponible ---------- */
 const store={ready:false, async save(m,id){}, async remove(id){}, async setLibro(l){}};
 const catsDe=t=>(categorias[t]||[]).map(x=>x.n);
-let metas={}, metaEdit=null;
-const libroData=(over={})=>({presupuestos:budgets,categorias,colores,fijos,rapidos,opciones,metas,gmf,...(cuentasL?{cuentas:cuentasL}:{}),...over});
+let metas={}, metaEdit=null, plazos={}, plazoEdit=null;
+const libroData=(over={})=>({presupuestos:budgets,categorias,colores,fijos,rapidos,opciones,metas,plazos,gmf,...(cuentasL?{cuentas:cuentasL}:{}),...over});
 let opciones={}, fijos=[], rapidos=[], editFijos=false, rapEdit=false, pagoFijo=null, lastDisp=0;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 let colores={fondo:{},persona:{}}, vistas={savings:"lista",debt:"lista"}, openPal=null;
@@ -708,6 +712,7 @@ function setLibroState(d){
   cuentasL=Array.isArray(d?.cuentas)&&d.cuentas.length?d.cuentas:null;
   gmf=d?.gmf&&typeof d.gmf==="object"?d.gmf:{};
   metas=d?.metas&&typeof d.metas==="object"?d.metas:{};
+  plazos=d?.plazos&&typeof d.plazos==="object"?d.plazos:{};
   fijos=Array.isArray(d?.fijos)?d.fijos:[];rapidos=Array.isArray(d?.rapidos)?d.rapidos:[];
   budgets=d?.presupuestos||{};colores={fondo:d?.colores?.fondo||{},persona:d?.colores?.persona||{}};
   if(d?.categorias){categorias={gasto:d.categorias.gasto||[],ingreso:d.categorias.ingreso||[]};libroTieneCats=true;return}
@@ -915,6 +920,11 @@ function renderOrigenA(){
 $("previo").addEventListener("change",()=>renderOrigenA());
 function normPersona(n){n=n.trim().replace(/\s+/g," ");if(!n)return"";const ex=personas().find(p=>p.toLowerCase()===n.toLowerCase());return ex||n.replace(/(^|\s)\S/g,c=>c.toUpperCase())}
 function personas(){const set=new Map();movs.filter(m=>m.tipo==="prestamo"&&m.persona).sort((a,b)=>b.fecha.localeCompare(a.fecha)).forEach(m=>{if(!set.has(m.persona))set.set(m.persona,1)});return[...set.keys()]}
+/* Fecha de pago de un préstamo: solo cuenta si la persona todavía debe */
+function diasHasta(f){const a=new Date(hoy()+"T12:00:00"),b=new Date(f+"T12:00:00");return Math.round((b-a)/864e5)}
+function plazoTxt(f){const d=diasHasta(f),fe=new Date(f+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short"});
+  return d<0?{t:`Vencido: debía pagarte el ${fe} (hace ${-d} día${d===-1?"":"s"})`,k:"venc"}:d===0?{t:"Hoy debe pagarte",k:"hoy"}:d===1?{t:`Mañana debe pagarte (${fe})`,k:"pronto"}:{t:`Paga el ${fe} · faltan ${d} días`,k:d<=3?"pronto":""}}
+function cobrosPendientes(){return deudas().filter(x=>x.saldo>0&&plazos[x.n]?.fecha).map(x=>({n:x.n,f:plazos[x.n].fecha,s:x.saldo}))}
 function deudas(){
   const d={};movs.filter(m=>m.tipo==="prestamo"&&m.persona).forEach(m=>{const x=d[m.persona]??={n:m.persona,prestado:0,abonado:0,ult:"",movs:[]};
     if(m.dir==="entra")x.abonado+=m.monto;else x.prestado+=m.monto;if(m.fecha>x.ult)x.ult=m.fecha;x.movs.push(m)});
@@ -926,8 +936,10 @@ function renderPeopleChips(){
   const list=dir==="entra"?D.filter(x=>x.saldo>0):D.slice(0,8);
   list.forEach(x=>{const b=document.createElement("button");b.type="button";b.className="chip";b.textContent=dir==="entra"?`${x.n} · debe ${fmt.format(x.saldo)}`:x.n;
     b.setAttribute("aria-pressed",$("persona").value===x.n);b.onclick=()=>{$("persona").value=x.n;if(dir==="entra"&&!editId)origen=null;renderPeopleChips()};P.append(b)});
+  const pf=$("plazoField");if(pf){pf.hidden=dir==="entra";if(!pf.hidden&&!$("plazoF").dataset.toc){const pn=$("persona").value.trim()?normPersona($("persona").value):"";$("plazoF").value=pn&&plazos[pn]?.fecha||""}}
   renderOrigen();
 }
+$("plazoF").addEventListener("input",()=>{$("plazoF").dataset.toc=1});
 $("persona").addEventListener("input",()=>{if(dir==="entra"&&!editId)origen=null;renderPeopleChips()});
 function renderOrigen(){
   const F=$("origenField"),C=$("origenChips");
@@ -1031,6 +1043,7 @@ function quitarCat(n){
 $("tGasto").onclick=()=>{adding=false;openSw=null;setTipo("gasto")};$("tIngreso").onclick=()=>{adding=false;openSw=null;setTipo("ingreso")};
 $("manageCats").onclick=()=>{manage=!manage;adding=false;openSw=null;renderCats()};
 function resetForm(){
+  if($("plazoF")){$("plazoF").value="";delete $("plazoF").dataset.toc}
   editId=null;confirmDel=false;dir=tipo==="deuda"?dir:"sale";$("acreedor").value="";origen=null;origenG="mes";origenA="mes";fondoNuevo=false;sobMode=null;$("previo").checked=false;$("persona").value="";$("fondo").value="";$("monto").value="";$("nota").value="";$("fecha").value=hoy();$("err").textContent="";
   $("form").classList.remove("editing");$("editBanner").hidden=true;editOrig=null;pagoFijo=null;$("fijoBanner").hidden=true;
   $("formTitle").textContent="Registrar movimiento";$("cancelar").hidden=true;$("borrar").hidden=true;$("borrar").textContent="Borrar";setTipo(tipo);
@@ -1095,6 +1108,8 @@ $("form").addEventListener("submit",async e=>{
   if(editId){m.editado=new Date().toISOString();if(editOrig&&editOrig.monto!==monto)m.montoAnterior=editOrig.monto;else if(editOrig?.montoAnterior)m.montoAnterior=editOrig.montoAnterior}
   const id=editId||(m.fijoId&&!editId?`fijo-${m.fijoId}-${m.fijoMes}`:null); $("guardar").disabled=true;
   const avP=avisoPresupuesto(m,id);
+  const plazoNuevo=tipo==="prestamo"&&dir!=="entra"&&m.persona?($("plazoF")?.value||""):null;
+  if(plazoNuevo!==null&&plazoNuevo!==(plazos[m.persona]?.fecha||"")){const p2={...plazos};if(plazoNuevo)p2[m.persona]={fecha:plazoNuevo};else if(!editId)delete p2[m.persona];plazos=p2;guardarCats({})}
   try{await store.save(m,id);if(avP)toast(avP,null,true);else toast(id?"Cambios guardados":(tipo==="gasto"?"Gasto guardado":tipo==="ingreso"?"Ingreso guardado":tipo==="deuda"?(dir==="pago"?`Pago a ${m.acreedor} guardado`:`Deuda con ${m.acreedor} guardada`):tipo==="ahorro"?(dir==="sale"?`Guardaste en ${m.fondo}`:`Retiro de ${m.fondo} guardado`):dir==="sale"?`Préstamo a ${m.persona} guardado`:`Abono de ${m.persona} guardado`));
     const keepFecha=$("fecha").value;resetForm();$("fecha").value=keepFecha;
     const [y,mo]=m.fecha.split("-").map(Number);if(!verTodo&&!m.fijoMes&&(y!==cur.getFullYear()||mo!==cur.getMonth()+1)){cur=new Date(y,mo-1,1);render()}
@@ -1131,6 +1146,7 @@ function render(){
   $("sSav").textContent=fmt.format(totSav);$("sSavN").textContent=(aho||ret)?`Este mes: +${fmt.format(aho)}${ret?" / −"+fmt.format(ret):""}`:F.length?`${F.length} ahorro${F.length>1?"s":""}`:"Aún no has guardado";
   const D=deudas(),deb=D.reduce((a,x)=>a+Math.max(0,x.saldo),0),nDeb=D.filter(x=>x.saldo>0).length;
   $("sDeb").textContent=fmt.format(deb);$("sDebN").textContent=nDeb?`${nDeb} persona${nDeb>1?"s":""} con saldo pendiente`:"Nadie te debe";
+  {const venc=cobrosPendientes().filter(c=>diasHasta(c.f)<=0).length;if(venc){$("sDebN").textContent+=` · ${venc} para cobrar ya`}}
   $("sIn").textContent=fmt.format(siReal);$("sOut").textContent=fmt.format(so);
   $("sBal").textContent=fmt.format(disp);$("sBal").className="v num "+(disp>0?"in":disp<0?"out":"");
   $("sInN").textContent=(incReal.length?`${incReal.length} movimiento${incReal.length>1?"s":""}`:"Sin ingresos aún")+(sob?` · +${fmt.format(sob)} de saldo que traías`:"");
@@ -1711,6 +1727,7 @@ function renderDeudas(){
   const pn=D.map(x=>x.n).sort();
   if(D.length&&vistas.debt==="torta"){
     renderMiniPie(B,"persona",D.filter(x=>x.saldo>0).map(x=>({n:x.n,v:x.saldo,c:colorDe("persona",x.n,pn)})),fmt.format(tot).replace(/\s/g,""),"te deben","Nadie te debe en este momento. Todos tus préstamos están saldados.");return}
+  D.sort((a,b)=>{const fa=a.saldo>0&&plazos[a.n]?.fecha,fb=b.saldo>0&&plazos[b.n]?.fecha;const va=fa&&diasHasta(fa)<=0,vb=fb&&diasHasta(fb)<=0;return (vb?1:0)-(va?1:0)});
   if(!D.length){B.innerHTML=`<div class="empty"><b>Sin préstamos registrados</b><span>En el formulario elige <b>Préstamo</b>, escribe a quién y cuánto. Cuando te pague, registras un abono y aquí ves cuánto le falta.</span></div>`;return}
   D.forEach(x=>{
     const w=document.createElement("div");w.className="person"+(x.saldo<=0?" saldado":"");
@@ -1719,7 +1736,17 @@ function renderDeudas(){
     w.querySelector(".pn").innerHTML="<i></i>";w.querySelector(".pn i").style.background=`var(--k-${colorDe("persona",x.n,pn)})`;w.querySelector(".pn").append(x.n);
     w.querySelector(".ps").textContent=x.saldo>0?fmt.format(x.saldo):x.saldo<0?`Te pagó ${fmt.format(-x.saldo)} de más`:"Saldado";
     w.querySelector(".pd").textContent=`Prestado ${fmt.format(x.prestado)} · pagado ${fmt.format(x.abonado)} · último mov. ${new Date(x.ult+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short",year:"numeric"})}`;
+    const pz=x.saldo>0?plazos[x.n]?.fecha:null;
+    if(pz){const t=plazoTxt(pz),e=document.createElement("span");e.className="plazo "+t.k;e.textContent="📅 "+t.t;w.querySelector("button").append(e)}
     w.querySelector("button").onclick=()=>{openPerson=openPerson===x.n?null:x.n;renderDeudas()};
+    if(x.saldo>0){const pb=document.createElement("button");pb.type="button";pb.className="metabtn";pb.textContent=pz?"Cambiar fecha de pago":"📅 Ponerle fecha de pago";
+      pb.onclick=()=>{openPerson=x.n;plazoEdit=plazoEdit===x.n?null:x.n;renderDeudas()};w.append(pb)}
+    if(plazoEdit===x.n&&x.saldo>0){const f=document.createElement("div");f.className="metaform";
+      f.innerHTML=`<label class="field"><span class="label">¿Cuándo te paga?</span><input type="date"></label><button type="button" class="chip ok">Guardar</button>${pz?'<button type="button" class="chip">Quitar fecha</button>':""}`;
+      const i=f.querySelector("input");i.value=pz||"";
+      f.querySelector(".chip.ok").onclick=()=>{if(!i.value){toast("Elige la fecha");return}plazos={...plazos,[x.n]:{fecha:i.value}};plazoEdit=null;render();guardarCats({},`${x.n} te paga el ${new Date(i.value+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short"})}`)};
+      const q=f.querySelectorAll(".chip")[1];if(q)q.onclick=()=>{const p2={...plazos};delete p2[x.n];plazos=p2;plazoEdit=null;render();guardarCats({},"Fecha de pago quitada")};
+      w.append(f)}
     if(openPerson===x.n){
       const h=document.createElement("div");h.className="phist";
       x.movs.sort((a,b)=>b.fecha.localeCompare(a.fecha)).forEach(m=>{const r=document.createElement("div");r.style.cursor="pointer";

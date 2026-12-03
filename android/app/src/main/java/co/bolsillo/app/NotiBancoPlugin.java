@@ -67,7 +67,8 @@ public class NotiBancoPlugin extends Plugin {
 
     @PluginMethod
     public void pendientesJS(PluginCall call) {
-        Recordatorio.prefs(getContext()).edit().putInt("pend_js", call.getInt("n", 0)).apply();
+        Recordatorio.prefs(getContext()).edit().putInt("pend_js", call.getInt("n", 0))
+            .putString("cobros_js", call.getString("cobros", "[]")).apply();
         call.resolve();
     }
 
