@@ -397,6 +397,17 @@ svg text{fill:var(--muted);font-family:var(--body);font-size:11px}
 .person:not(.fondo)>button.metabtn{color:var(--loan)}
 .person .plazo.gan{color:var(--in)}
 .ganform small{grid-column:1/-1}
+.metaform.cuotasform{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.cuotasform .crep{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px}
+.cuotasform .crep .label{margin:0}
+.cuotasform .crep input,.cuotasform .crep select,.cuotasform .crow input[type=date]{border:1px solid var(--line);background:var(--surface);color:inherit;border-radius:8px;padding:6px 8px;font:inherit;font-size:13px}
+.cuotasform .crep .rn{width:52px}
+.cuotasform .clist{display:grid;gap:6px}
+.cuotasform .crow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 28px;gap:8px;align-items:center}
+.cuotasform .crow .amount{margin:0;gap:4px}.cuotasform .crow .amount span{font-size:13px}.cuotasform .crow .amount input{min-width:0;width:100%;font-size:15px!important;padding:5px 0}
+.cuotasform .cx{all:unset;cursor:pointer;text-align:center;color:var(--muted)}
+.cuotasform .cbtns{display:flex;gap:8px}
+.cuotasform .linkbtn{justify-self:start}
 .person .plazo.pronto{color:var(--warn)}.person .plazo.hoy,.person .plazo.venc{color:var(--out)}
 .toast.alerta{background:var(--out);color:#fff;max-width:calc(100vw - 32px)}
 
@@ -927,7 +938,51 @@ function personas(){const set=new Map();movs.filter(m=>m.tipo==="prestamo"&&m.pe
 function diasHasta(f){const a=new Date(hoy()+"T12:00:00"),b=new Date(f+"T12:00:00");return Math.round((b-a)/864e5)}
 function plazoTxt(f){const d=diasHasta(f),fe=new Date(f+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short"});
   return d<0?{t:`Vencido: debía pagarte el ${fe} (hace ${-d} día${d===-1?"":"s"})`,k:"venc"}:d===0?{t:"Hoy debe pagarte",k:"hoy"}:d===1?{t:`Mañana debe pagarte (${fe})`,k:"pronto"}:{t:`Paga el ${fe} · faltan ${d} días`,k:d<=3?"pronto":""}}
-function cobrosPendientes(){return deudas().filter(x=>x.saldo>0&&plazos[x.n]?.fecha).map(x=>({n:x.n,f:plazos[x.n].fecha,s:x.saldo}))}
+/* Plan de pago: una sola fecha {fecha} o varias cuotas {cuotas:[{f,v}],base}. "base" es lo que ya había pagado al armar el plan */
+function cuotaProx(x){const p=plazos[x.n];if(!p||x.saldo<=0)return null;
+  if(p.fecha&&!p.cuotas)return {f:p.fecha,v:x.saldo,num:1,de:1};
+  const cs=(p.cuotas||[]).slice().sort((a,b)=>a.f.localeCompare(b.f));if(!cs.length)return null;
+  const pagado=x.abonado-(p.base||0);let acum=0;
+  for(let i=0;i<cs.length;i++){acum+=cs[i].v;if(pagado<acum)return {f:cs[i].f,v:Math.min(acum-pagado,x.saldo),num:i+1,de:cs.length,parcial:acum-pagado<cs[i].v}}
+  return null}
+function cobrosPendientes(){return deudas().map(x=>{const c=cuotaProx(x);return c?{n:x.n,f:c.f,s:c.v}:null}).filter(Boolean)}
+/* Editor de fechas de pago: una o varias cuotas, con ayuda para repartir */
+function editorCuotas(x){
+  const p=plazos[x.n],f=document.createElement("div");f.className="metaform cuotasform";
+  const conPlan=p?.cuotas?.length;const base=conPlan?(p.base||0):x.abonado;
+  const objetivo=conPlan?x.total-base:x.saldo; // lo que deben sumar las cuotas
+  let filas=conPlan?p.cuotas.map(c=>({f:c.f,v:c.v})):p?.fecha?[{f:p.fecha,v:x.saldo}]:[{f:"",v:x.saldo}];
+  f.innerHTML=`<div class="crep"><span class="label">Repartir ${fmt.format(objetivo)} en</span>
+      <input class="rn" type="number" min="1" max="60" value="${Math.max(2,filas.length)}"><span>cuotas cada</span>
+      <select class="rc"><option value="7">semana</option><option value="15">quincena</option><option value="30" selected>mes</option></select>
+      <span>desde</span><input class="rd" type="date"><button type="button" class="chip rb">Repartir</button></div>
+    <div class="clist"></div><button type="button" class="linkbtn cadd">+ Agregar fecha</button><small class="mini csum"></small>
+    <div class="cbtns"><button type="button" class="chip ok">Guardar</button>${p?'<button type="button" class="chip cq">Quitar fechas</button>':""}</div>`;
+  const L=f.querySelector(".clist"),S=f.querySelector(".csum");
+  f.querySelector(".rd").value=filas[0]?.f||hoy();
+  const suma=()=>filas.reduce((a,c)=>a+(c.v||0),0);
+  const resumen=()=>{const t=suma(),d=objetivo-t;S.textContent=filas.length<2&&!d?"":`Suman ${fmt.format(t)} de ${fmt.format(objetivo)}`+(d>0?` · faltan ${fmt.format(d)}`:d<0?` · ${fmt.format(-d)} de más`:" ✓");S.style.color=d?"var(--warn)":""};
+  function pintar(){L.innerHTML="";filas.forEach((c,i)=>{const r=document.createElement("div");r.className="crow";
+    r.innerHTML=`<input type="date"><label class="amount"><span>$</span><input inputmode="decimal"></label><button type="button" class="cx" aria-label="Quitar">✕</button>`;
+    const [fi,vi]=r.querySelectorAll("input");fi.value=c.f;vi.value=c.v?c.v.toLocaleString("es-CO"):"";
+    fi.oninput=()=>{c.f=fi.value};vi.oninput=()=>{c.v=parseMonto(vi.value)||0;resumen()};
+    r.querySelector(".cx").onclick=()=>{filas.splice(i,1);if(!filas.length)filas.push({f:"",v:0});pintar()};
+    if(filas.length===1)r.querySelector(".cx").hidden=true;L.append(r)});resumen()}
+  f.querySelector(".cadd").onclick=()=>{const u=filas[filas.length-1];let nf="";if(u?.f){const d=new Date(u.f+"T12:00:00");d.setMonth(d.getMonth()+1);nf=d.toISOString().slice(0,10)}
+    filas.push({f:nf,v:Math.max(0,objetivo-suma())});pintar()};
+  f.querySelector(".rb").onclick=()=>{const n=Math.min(60,Math.max(1,parseInt(f.querySelector(".rn").value)||1)),cada=+f.querySelector(".rc").value,d0=f.querySelector(".rd").value||hoy();
+    const v=Math.floor(objetivo/n/100)*100,ult=objetivo-v*(n-1);filas=[];
+    for(let i=0;i<n;i++){const d=new Date(d0+"T12:00:00");if(cada===30)d.setMonth(d.getMonth()+i);else d.setDate(d.getDate()+cada*i);
+      filas.push({f:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`,v:i===n-1?ult:v})}
+    pintar()};
+  f.querySelector(".ok").onclick=()=>{
+    const cs=filas.filter(c=>c.f||c.v);if(!cs.length||cs.some(c=>!c.f)){toast("Ponle fecha a cada cuota");return}
+    if(cs.some(c=>!(c.v>0))){toast("Ponle el monto a cada cuota");return}
+    const nuevo=cs.length===1&&cs[0].v===x.saldo&&!conPlan?{fecha:cs[0].f}:{cuotas:cs.map(c=>({f:c.f,v:c.v})).sort((a,b)=>a.f.localeCompare(b.f)),base};
+    plazos={...plazos,[x.n]:nuevo};plazoEdit=null;render();
+    guardarCats({},cs.length===1?`${x.n} te paga el ${new Date(cs[0].f+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short"})}`:`${x.n}: ${cs.length} cuotas guardadas`)};
+  const q=f.querySelector(".cq");if(q)q.onclick=()=>{const p2={...plazos};delete p2[x.n];plazos=p2;plazoEdit=null;render();guardarCats({},"Fechas de pago quitadas")};
+  pintar();return f}
 function deudas(){
   const d={};movs.filter(m=>m.tipo==="prestamo"&&m.persona).forEach(m=>{const x=d[m.persona]??={n:m.persona,prestado:0,abonado:0,ult:"",movs:[]};
     if(m.dir==="entra")x.abonado+=m.monto;else x.prestado+=m.monto;if(m.fecha>x.ult)x.ult=m.fecha;x.movs.push(m)});
@@ -941,7 +996,7 @@ function renderPeopleChips(){
   const list=dir==="entra"?D.filter(x=>x.saldo>0):D.slice(0,8);
   list.forEach(x=>{const b=document.createElement("button");b.type="button";b.className="chip";b.textContent=dir==="entra"?`${x.n} · debe ${fmt.format(x.saldo)}`:x.n;
     b.setAttribute("aria-pressed",$("persona").value===x.n);b.onclick=()=>{$("persona").value=x.n;if(dir==="entra"&&!editId)origen=null;renderPeopleChips()};P.append(b)});
-  const pf=$("plazoField");if(pf){pf.hidden=dir==="entra";if(!pf.hidden&&!$("plazoF").dataset.toc){const pn=$("persona").value.trim()?normPersona($("persona").value):"";$("plazoF").value=pn&&plazos[pn]?.fecha||""}}
+  const pf=$("plazoField");if(pf){pf.hidden=dir==="entra";if(!pf.hidden&&!$("plazoF").dataset.toc){const pn=$("persona").value.trim()?normPersona($("persona").value):"";$("plazoF").value=pn&&plazos[pn]?.fecha||"";$("plazoField").querySelector(".label").textContent=pn&&plazos[pn]?.cuotas?"¿Cuándo te paga? (ya tiene cuotas; si pones fecha se reemplazan)":"¿Cuándo te paga? (opcional)"}}
   renderOrigen();
 }
 $("plazoF").addEventListener("input",()=>{$("plazoF").dataset.toc=1});
@@ -1732,7 +1787,7 @@ function renderDeudas(){
   const pn=D.map(x=>x.n).sort();
   if(D.length&&vistas.debt==="torta"){
     renderMiniPie(B,"persona",D.filter(x=>x.saldo>0).map(x=>({n:x.n,v:x.saldo,c:colorDe("persona",x.n,pn)})),fmt.format(tot).replace(/\s/g,""),"te deben","Nadie te debe en este momento. Todos tus préstamos están saldados.");return}
-  D.sort((a,b)=>{const fa=a.saldo>0&&plazos[a.n]?.fecha,fb=b.saldo>0&&plazos[b.n]?.fecha;const va=fa&&diasHasta(fa)<=0,vb=fb&&diasHasta(fb)<=0;return (vb?1:0)-(va?1:0)});
+  D.sort((a,b)=>{const fa=cuotaProx(a)?.f,fb=cuotaProx(b)?.f;const va=fa&&diasHasta(fa)<=0,vb=fb&&diasHasta(fb)<=0;return (vb?1:0)-(va?1:0)});
   if(!D.length){B.innerHTML=`<div class="empty"><b>Sin préstamos registrados</b><span>En el formulario elige <b>Préstamo</b>, escribe a quién y cuánto. Cuando te pague, registras un abono y aquí ves cuánto le falta.</span></div>`;return}
   D.forEach(x=>{
     const w=document.createElement("div");w.className="person"+(x.saldo<=0?" saldado":"");
@@ -1742,8 +1797,9 @@ function renderDeudas(){
     w.querySelector(".ps").textContent=x.saldo>0?fmt.format(x.saldo):x.saldo<0?`Te pagó ${fmt.format(-x.saldo)} de más`:"Saldado";
     const gi=ganancias[x.n];
     w.querySelector(".pd").textContent=`Prestado ${fmt.format(x.prestado)}${x.gan?` + ganancia ${fmt.format(x.gan)}${gi?.tipo==="pct"?` (${gi.valor}%)`:""}`:""} · pagado ${fmt.format(x.abonado)} · último mov. ${new Date(x.ult+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short",year:"numeric"})}`;
-    const pz=x.saldo>0?plazos[x.n]?.fecha:null;
-    if(pz){const t=plazoTxt(pz),e=document.createElement("span");e.className="plazo "+t.k;e.textContent="📅 "+t.t;w.querySelector("button").append(e)}
+    const cp=cuotaProx(x),pz=cp?.f||null,hayPlan=!!plazos[x.n];
+    if(cp){const t=plazoTxt(cp.f),e=document.createElement("span");e.className="plazo "+t.k;
+      e.textContent="📅 "+(cp.de>1?`Cuota ${cp.num} de ${cp.de} (${fmt.format(cp.v)}${cp.parcial?" que falta":""}) · `:"")+t.t;w.querySelector("button").append(e)}
     w.querySelector("button").onclick=()=>{openPerson=openPerson===x.n?null:x.n;renderDeudas()};
     if(x.gan){const e=document.createElement("span");e.className="plazo gan";e.textContent=x.ganCobrada>=x.gan?`💰 Ganancia cobrada completa: ${fmt.format(x.gan)}`:x.ganCobrada?`💰 Ganancia cobrada ${fmt.format(x.ganCobrada)} de ${fmt.format(x.gan)}`:`💰 Ganancia por cobrar: ${fmt.format(x.gan)}`;w.querySelector("button").append(e)}
     if(x.saldo>0||x.gan){const gb=document.createElement("button");gb.type="button";gb.className="metabtn";gb.textContent=x.gan?"Cambiar ganancia":"💰 Ponerle ganancia";
@@ -1760,14 +1816,9 @@ function renderDeudas(){
         ganancias={...ganancias,[x.n]:{tipo:sel.value,valor:v}};ganEdit=null;render();guardarCats({},`Ganancia de ${x.n}: ${sel.value==="pct"?v+"%":fmt.format(v)}`)};
       const q=f.querySelectorAll(".chip")[1];if(q)q.onclick=()=>{const g2={...ganancias};delete g2[x.n];ganancias=g2;ganEdit=null;render();guardarCats({},"Ganancia quitada")};
       w.append(f)}
-    if(x.saldo>0){const pb=document.createElement("button");pb.type="button";pb.className="metabtn";pb.textContent=pz?"Cambiar fecha de pago":"📅 Ponerle fecha de pago";
+    if(x.saldo>0){const pb=document.createElement("button");pb.type="button";pb.className="metabtn";pb.textContent=hayPlan?"Cambiar fechas de pago":"📅 Ponerle fechas de pago";
       pb.onclick=()=>{openPerson=x.n;plazoEdit=plazoEdit===x.n?null:x.n;ganEdit=null;renderDeudas()};w.append(pb)}
-    if(plazoEdit===x.n&&x.saldo>0){const f=document.createElement("div");f.className="metaform";
-      f.innerHTML=`<label class="field"><span class="label">¿Cuándo te paga?</span><input type="date"></label><button type="button" class="chip ok">Guardar</button>${pz?'<button type="button" class="chip">Quitar fecha</button>':""}`;
-      const i=f.querySelector("input");i.value=pz||"";
-      f.querySelector(".chip.ok").onclick=()=>{if(!i.value){toast("Elige la fecha");return}plazos={...plazos,[x.n]:{fecha:i.value}};plazoEdit=null;render();guardarCats({},`${x.n} te paga el ${new Date(i.value+"T12:00:00").toLocaleDateString("es-CO",{day:"numeric",month:"short"})}`)};
-      const q=f.querySelectorAll(".chip")[1];if(q)q.onclick=()=>{const p2={...plazos};delete p2[x.n];plazos=p2;plazoEdit=null;render();guardarCats({},"Fecha de pago quitada")};
-      w.append(f)}
+    if(plazoEdit===x.n&&x.saldo>0)w.append(editorCuotas(x));
     if(openPerson===x.n){
       const h=document.createElement("div");h.className="phist";
       x.movs.sort((a,b)=>b.fecha.localeCompare(a.fecha)).forEach(m=>{const r=document.createElement("div");r.style.cursor="pointer";
